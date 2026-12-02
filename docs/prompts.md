@@ -1485,3 +1485,35 @@ Resultado:
 - Não rodado: o painel com os dados reais (`make painel`), que exige o `.env` e o data lake.
 
 Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.
+
+## Fechamento da entrega – rodada final (2026-12-02)
+
+```text
+Registre o fechamento da entrega. Eu (autor) executei em 02/12/2026 a rodada final num Codespace, com saída em /tmp/final.txt (make sync, make silver, make gold, make cobertura e make test; o último make test foi acrescentado depois das correções T-59 e T-60). Antes de copiar, confira que não há credencial no arquivo; se houver, pare e me avise.
+1. Crie docs/evidencias/entrega_final.md com as linhas relevantes de cada comando, em blocos de código com títulos: linha final do sync, linhas gravadas por tabela na silver e na gold, resumo da cobertura e linha final de cada make test. Registre que, ao abrir o painel com os dados reais, o placar quebrou com coleções da turma fora do contrato e a P3 perdeu a DRI com coleções novas, e que isso foi corrigido nas tarefas T-59 e T-60, conferidas pelo autor no painel: placar com 4 coleções válidas e 3 avisadas (MEW 23237, BLK 24325, PBL 24688), P3 com a DRI e seis coleções desde 27/11 e a JTG avisada, P5 com 7 coleções. Registre o backup do bruto: git archive de origin/dados-raw raw/ em backup_raw_dri_2026-12-02.tar.gz, sha256 49dde8ce87ad281c3ec85cfb5ee7f071b4bef79375d6fe045120ec8615e8b5ad, guardado pelo autor fora do repositório e do data lake. Registre que a coleta diária continua ativa depois desta data e que os dias seguintes não estão nesta evidência.
+2. Em docs/pendencias_aula08.md, marque P-02 e P-04 como concluídas, citando essa evidência, e P-05 como cancelada (não houve apresentação na mentoria de 05/12). Deixe P-01 aberta (será concluída com a tag e o envio do formulário).
+3. Em docs/rastreabilidade.md, atualize só o número de testes coletados no cabeçalho, confirmado com .venv/bin/python -m pytest --collect-only -q, e acrescente os commits das T-59 e T-60 nas linhas do RF-28 e do RF-17.
+4. Registre em docs/prompts.md. Não faça commit.
+```
+
+Resultado:
+- `/tmp/final.txt` (1171 linhas) conferido antes da cópia, com busca por `secret`, `access_key`, `password`, `token`, `MINIO_`, `Authorization` e sequências longas de caracteres: só aparecem o endpoint público do data lake e nomes de testes; nenhum valor de credencial.
+- `docs/evidencias/entrega_final.md`: linhas copiadas sem alteração. `make sync` com 116 arquivos e `enviados=0 recusados=116 fora_do_escopo=0 falhas=0`; silver com `preco_diario: 12934` e quarentena 0; gold com 8 coleções e `fato_preco_diario: 49235`, mais a linha das carteiras; cobertura com 29 datas (03/11 a 01/12) e 0 faltantes; `make test` com 463 passed antes e 476 passed depois das correções. Também registra os problemas do painel com os dados reais e as correções T-59 e T-60 com os commits, o que o autor conferiu no painel, o backup do bruto com o sha256 e o limite da evidência (datas depois de 01/12 fora dela).
+- `docs/pendencias_aula08.md`: P-02 e P-04 `concluída`, P-05 `cancelada`, cada uma com o motivo no encaminhamento; P-01 continua `aberta`. Os estados `concluída` e `cancelada` entraram na legenda, porque `resolvida` exige uma tarefa de `specs/tasks.md`. A contagem passa a 10 abertas, 3 aceitas, 1 resolvida, 2 concluídas e 1 cancelada.
+- `docs/rastreabilidade.md`: no cabeçalho, 476 testes coletados (conferido com `.venv/bin/python -m pytest --collect-only -q`: `476 tests collected`); na Evidência do RF-28, os commits 2d4fd59, b5753e5 e 1265d0b (T-59); na do RF-17, os commits 2cde899 e afe3118 (T-60). Nenhuma outra linha mudou. Fica desatualizada a frase da legenda da coluna Evidência ("A suíte completa, com 463 testes, passou no clone limpo de 16/11 ... São os mesmos 463 testes desta coleta"), que o prompt não pediu para mudar.
+
+Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.
+
+### Ajustes do fechamento (2026-12-02)
+
+```text
+1. Ajuste em docs/rastreabilidade.md a frase "São os mesmos 463 testes desta coleta" para 476.
+2. Na P-04 de docs/pendencias_aula08.md, registre que os prints não foram versionados: o painel lê a gold atual e foi conferido pelo autor com os dados de 02/12, como descrito em docs/evidencias/entrega_final.md.
+Registre em docs/prompts.md. Não faça commit.
+```
+
+Resultado:
+- `docs/rastreabilidade.md`: a frase virou "Esta coleta, de 02/12, tem 476 testes.". O "São os mesmos" saiu porque deixou de ser verdade: o clone limpo de 16/11 rodou 463 testes. A frase anterior, sobre os 463 testes do clone limpo, ficou como estava.
+- `docs/pendencias_aula08.md`: no encaminhamento da P-04, o registro de que os prints não foram versionados, porque o painel lê a gold atual e foi conferido pelo autor com os dados de 02/12 (`docs/evidencias/entrega_final.md`).
+
+Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.
