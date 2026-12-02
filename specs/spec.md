@@ -277,14 +277,14 @@ Retorno acumulado (valor no último dia / 1000 − 1), excesso sobre o CDI, perd
 
 ### RF-28: placar da turma
 O painel lê `gold_turma/carteira/` de todas as coleções disponíveis, somente para leitura, e mostra em quantas coleções a carteira selado superou a cdi, em quantas a cesta_raras superou a dolar (pelo retorno acumulado no último dia) e qual coleção teve a menor perda máxima.
-Coleção cuja gold_turma está fora do contrato do RF-26 (mais de uma linha por data × carteira, coluna do contrato ausente ou coluna com tipo diferente do contrato) fica fora do placar, com um aviso que lista o group_id e o motivo, sem interromper a tela; as demais coleções continuam no placar.
+Coleção cuja gold_turma está fora do contrato do RF-26 (mais de uma linha por data × carteira, valor de carteira fora de selado, cesta_raras, propria, dolar e cdi, coluna do contrato ausente ou coluna com tipo diferente do contrato) fica fora do placar, com um aviso que lista o group_id e todos os motivos, sem interromper a tela; as demais coleções continuam no placar.
 - Origem: OBJ-04, OBJ-05, RES-13
 - Critério de aceite:
   - Dado gold_turma de três coleções, com o selado acima do CDI em duas e a cesta_raras acima do dólar em uma
   - Quando o placar for exibido
   - Então ele mostra "2 de 3", "1 de 3" e a coleção de menor perda máxima, e nenhum objeto de outra coleção é criado ou alterado
   - E, dado um bucket só com a gold_turma da DRI, o placar mostra o aviso explícito de que faltam dados de outras coleções e exibe só a DRI
-  - E, dado uma coleção a mais com duas linhas para a mesma data × carteira, a tela abre sem erro, o aviso lista o group_id dessa coleção e o motivo, e o placar das outras três não muda
+  - E, dado uma coleção a mais com duas linhas para a mesma data × carteira e outra com uma carteira fora dos cinco nomes do contrato, a tela abre sem erro, o aviso lista o group_id e o motivo de cada uma, e o placar das outras três não muda
 
 ## Requisitos não funcionais
 

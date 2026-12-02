@@ -73,7 +73,7 @@ Histórico dos prompts usados com agentes de IA em cada etapa do projeto e do re
 | 2026-11-16 | T-54 | texto completo em [Prompt da T-54 – Matriz de rastreabilidade (2026-11-16)](#prompt-da-t-54--matriz-de-rastreabilidade-2026-11-16) | matriz com 41 linhas (40 atendidos, 1 parcial: RNF-13); revisão do autor: amostra de três linhas "atendido" com semente 54 (RF-09, RNF-01, RNF-08; 8 testes, 8 passed); colunas Decisão e Razão mantidas, com desvio registrado em relação ao formato literal do prompt 11.2; nome do teste corrigido em `docs/atam.md`; nota sobre `scripts/hipoteses_bruto.py`, `tests/unidade/test_hipoteses_bruto.py` e os `__init__.py`; T-54 marcada como [x]; evidência em `docs/evidencias/T-54_rastreabilidade.txt` |
 | 2026-11-17 | T-55 | texto completo em [Prompt da T-55 – Registro de pendências (2026-11-17)](#prompt-da-t-55--registro-de-pendências-2026-11-17) | rascunho mostrado antes de gravar; aprovado com ajustes do autor: evidência `docs/evidencias/T-55_pendencias.txt`; categoria `entrega` criada para P-02 e P-04, só a P-01 como `limitador`; P-03 passou a `funcional` (as ações já rodam forçadas no Node.js 24); "a ASC (24541)" na pergunta 3; regra de tarefa nova antes de qualquer código em "Como ler"; `docs/pendencias_aula08.md` com 15 pendências (1 limitador, 2 entrega, 7 funcional, 3 documentação, 2 cosmético) e 4 perguntas para a mentoria; verificação `test -s` com código 0 e conferência das colunas de cada linha sem falta |
 | 2026-11-17 | T-56 | texto completo em [Prompt da T-56 – Autoauditoria final (2026-11-17)](#prompt-da-t-56--autoauditoria-final-2026-11-17) | relatório aprovado pelo autor sem alterações; 13 itens cumpridos e 1 parcial (item 9, dois commits fora da convenção), nenhum limitador encontrado; duas lacunas novas viraram P-16 (L-08) e P-17 (L-11) em `docs/pendencias_aula08.md`, as duas `aceita`; verificação com código de saída 0 e nenhum outro arquivo no `git diff`; evidência em `docs/evidencias/T-56_auditoria.txt` |
-| 2026-12-02 | T-59 (etapa 1, especificação) | texto completo em [Prompt da T-59 – Placar com coleção fora do contrato (2026-12-02)](#prompt-da-t-59--placar-com-coleção-fora-do-contrato-2026-12-02) | aguardando revisão do autor: T-59 em `specs/tasks.md` (Bloco E, cobertura do RF-28), regra e critério novos no RF-28 de `specs/spec.md`, comando de diagnóstico para o autor rodar; sem código |
+| 2026-12-02 | T-59 (etapa 1, especificação) | texto completo em [Prompt da T-59 – Placar com coleção fora do contrato (2026-12-02)](#prompt-da-t-59--placar-com-coleção-fora-do-contrato-2026-12-02) | diagnóstico rodado pelo autor: 7 coleções, esquema e tipos corretos em todas, pares (data, carteira) repetidos em 23237, 24325 e 24688 e carteira "PPP" em 23237; ajuste pedido e feito: carteira fora dos cinco nomes do contrato também deixa a coleção fora do placar, com motivo no aviso, na T-59 e no RF-28; aguardando revisão; sem código |
 
 ## Prompt da etapa 0 – Esqueleto
 
@@ -1382,5 +1382,34 @@ for gid, g in gt.groupby("group_id", dropna=False):
           f"máx. por par={int(rep.max()) if len(rep) else 0}, carteiras={sorted(g['carteira'].dropna().unique())}")
 EOF
 ```
+
+Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.
+
+### Diagnóstico do autor e ajuste da especificação (2026-12-02)
+
+Saída do diagnóstico, resumida pelo autor (7 coleções na gold_turma; esquema e tipos corretos em todas):
+
+| group_id | linhas | pares (data, carteira) repetidos | máx. por par | carteiras |
+|---|---|---|---|---|
+| 23237 | 60 | 30 | 2 | inclui "PPP", fora dos cinco nomes do contrato |
+| 24325 | 160 | 80 | 2 | — |
+| 24688 | 70 | 35 | 2 | — |
+| 24073 | 5 | 0 | 1 | selado, cesta_raras, propria, dolar, cdi |
+| 24269 (DRI) | 145 | 0 | 1 | selado, cesta_raras, propria, dolar, cdi |
+| 24380 | 55 | 0 | 1 | selado, cesta_raras, propria, dolar, cdi |
+| 24541 | 90 | 0 | 1 | selado, cesta_raras, propria, dolar, cdi |
+
+A hipótese se confirma: três coleções têm mais de uma linha por data × carteira, e foi isso que quebrou o `placar_turma`. Nenhum arquivo tem coluna ausente ou tipo errado. A DRI está no contrato.
+
+Prompt do ajuste:
+
+```text
+Antes de implementar, atualize a especificação: na T-59 e no RF-28, inclua também como fora do contrato a coleção com valor de carteira fora de selado, cesta_raras, propria, dolar e cdi, com motivo no aviso, e acrescente esse caso ao critério de aceite. Registre o resultado do diagnóstico e essa mudança em docs/prompts.md. Proponha a mensagem de commit docs(T-59): ... e pare. Não faça commit.
+```
+
+Resultado:
+- `specs/tasks.md`, T-59: novo motivo "carteira fora do contrato" (valor de `carteira` fora de selado, cesta_raras, propria, dolar e cdi), conferido por group_id em `placar_turma` com a duplicidade; coleção com mais de um motivo tem todos listados; a origem cita o diagnóstico. O critério ganhou a 66666 (carteira "PPP") e a 77777 (repetidos e "PPP", como a 23237 real), com o motivo esperado de cada uma.
+- `specs/spec.md`, RF-28: regra com o novo motivo e "todos os motivos" no aviso; o critério "E" inclui a coleção com carteira fora dos cinco nomes.
+- Esperado com os dados reais depois da T-59: 23237, 24325 e 24688 fora do placar, com aviso; 24073, 24269, 24380 e 24541 no placar.
 
 Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.
