@@ -259,23 +259,82 @@ def p2_indice(
     )
 
 
-SQL_P3 = """
-WITH precos AS (
+# Seleção das coleções da P3 (T-60): a DRI ($destaque) sempre entra; outra coleção
+# entra com ao menos 2 dias com preço dentro do período da DRI. A data base é o
+# primeiro dia comum entre as que entram; `dias_comuns` conta, da data base em
+# diante, os dias com preço em todas elas.
+_SQL_P3_SELECAO = """
+dias_colecao AS (
+    SELECT DISTINCT group_id, data FROM {fato} WHERE market_price IS NOT NULL
+),
+periodo_dri AS (
+    SELECT min(data) AS inicio_dri, max(data) AS fim_dri FROM dias_colecao WHERE group_id = $destaque
+),
+colecoes_p3 AS (
+    SELECT
+        d.group_id,
+        min(d.data) AS primeiro,
+        max(d.data) AS ultimo,
+        count(*) FILTER (WHERE d.data BETWEEN p.inicio_dri AND p.fim_dri) AS dias_em_comum,
+        d.group_id = $destaque
+            OR count(*) FILTER (WHERE d.data BETWEEN p.inicio_dri AND p.fim_dri) >= 2 AS incluida
+    FROM dias_colecao AS d
+    CROSS JOIN periodo_dri AS p
+    GROUP BY d.group_id
+),
+base AS (
+    SELECT max(primeiro) AS data_base FROM colecoes_p3 WHERE incluida
+),
+comuns AS (
+    SELECT count(*) AS dias_comuns
+    FROM (
+        SELECT d.data
+        FROM dias_colecao AS d
+        JOIN colecoes_p3 AS c USING (group_id)
+        WHERE c.incluida AND d.data >= (SELECT data_base FROM base)
+        GROUP BY d.data
+        HAVING count(DISTINCT d.group_id) = (SELECT count(*) FROM colecoes_p3 WHERE incluida)
+    )
+)
+"""
+
+SQL_P3_COLECOES = (
+    "WITH" + _SQL_P3_SELECAO + """
+SELECT
+    c.group_id,
+    c.primeiro,
+    c.ultimo,
+    c.dias_em_comum,
+    c.incluida,
+    CASE WHEN c.incluida THEN NULL
+         ELSE 'menos de 2 dias em comum com o período da DRI, '
+              || strftime(p.inicio_dri, '%d/%m') || ' a ' || strftime(p.fim_dri, '%d/%m')
+    END AS motivo,
+    p.inicio_dri,
+    p.fim_dri,
+    b.data_base,
+    m.dias_comuns
+FROM colecoes_p3 AS c
+CROSS JOIN periodo_dri AS p
+CROSS JOIN base AS b
+CROSS JOIN comuns AS m
+ORDER BY c.group_id
+"""
+)
+
+SQL_P3 = (
+    "WITH" + _SQL_P3_SELECAO + """,
+precos AS (
     SELECT f.group_id, f.data, f.product_id, f.acabamento, f.{coluna} AS preco
     FROM {fato} AS f
     JOIN {dim_produto} AS p USING (group_id, product_id)
     WHERE p.tipo_produto = 'carta' AND p.raridade IS DISTINCT FROM 'Code Card'
 ),
-dias_colecao AS (
-    SELECT DISTINCT group_id, data FROM {fato} WHERE market_price IS NOT NULL
-),
-base AS (
-    SELECT max(primeiro) AS data_base
-    FROM (SELECT group_id, min(data) AS primeiro FROM dias_colecao GROUP BY group_id)
-),
 dias AS (
-    SELECT group_id, data FROM dias_colecao
-    WHERE data >= (SELECT data_base FROM base)
+    SELECT d.group_id, d.data
+    FROM dias_colecao AS d
+    JOIN colecoes_p3 AS c USING (group_id)
+    WHERE c.incluida AND d.data >= (SELECT data_base FROM base)
 ),
 n_dias AS (
     SELECT group_id, count(*) AS n FROM dias GROUP BY group_id
@@ -332,6 +391,7 @@ SELECT
 FROM ptax
 ORDER BY serie = 'PTAX', group_id, data
 """
+)
 
 SQL_P4_ULTIMO_DIA = """
 WITH ultimo AS (
@@ -395,9 +455,11 @@ def p3_indice(
 ) -> duckdb.DuckDBPyRelation:
     """Índice base 100 da P3 (RF-17), em formato longo: uma linha por série × dia.
 
-    Uma série por coleção (`serie` = group_id em texto) mais a série `'PTAX'`
-    (`cotacao_venda` de `fato_cambio`). Todas valem 100 na data base, o primeiro
-    dia comum às coleções; nada antes dela aparece. Cesta fixa por coleção:
+    Uma série por coleção da P3 (`serie` = group_id em texto) mais a série
+    `'PTAX'` (`cotacao_venda` de `fato_cambio`). A DRI (`group_id_destaque`)
+    sempre entra; outra coleção só entra com ao menos 2 dias com preço dentro do
+    período da DRI (T-60, `p3_colecoes`). Todas valem 100 na data base, o
+    primeiro dia comum entre as coleções que entram; nada antes dela aparece. Cesta fixa por coleção:
     cartas sem Code Card com `coluna` não nula em todos os dias da data base ao
     último dia da coleção. Colunas: `data`, `serie`, `group_id` (nulo na PTAX),
     `valor`, `indice`, `itens_cesta` (nulo na PTAX) e `destaque` (só a DRI).
@@ -406,6 +468,23 @@ def p3_indice(
         raise ValueError(f"coluna deve ser uma de {COLUNAS_PRECO_P2}: {coluna!r}")
     sql = SQL_P3.format(fato=fato, dim_produto=dim_produto, fato_cambio=fato_cambio, coluna=coluna)
     return con.sql(sql, params={"destaque": group_id_destaque})
+
+
+def p3_colecoes(
+    con: duckdb.DuckDBPyConnection,
+    fato: str,
+    group_id_destaque: int = 24269,
+) -> duckdb.DuckDBPyRelation:
+    """Seleção das coleções da P3 (T-60; RF-17), uma linha por coleção com preço.
+
+    Colunas: `group_id`, `primeiro` e `ultimo` (dias com preço da coleção),
+    `dias_em_comum` (dias com preço dentro do período da DRI), `incluida` (a DRI
+    sempre; as outras com `dias_em_comum` >= 2), `motivo` (nulo se incluída) e,
+    repetidos em todas as linhas, `inicio_dri`, `fim_dri`, `data_base` (o
+    primeiro dia comum entre as incluídas) e `dias_comuns` (dias, da data base
+    em diante, com preço em todas as incluídas).
+    """
+    return con.sql(SQL_P3_COLECOES.format(fato=fato), params={"destaque": group_id_destaque})
 
 
 def p4_concentracao(

@@ -62,6 +62,7 @@ from tcg.gold.metricas_carteira import perda_maxima
 from tcg.gold.perguntas import (
     p1_rankings,
     p2_indice,
+    p3_colecoes,
     p3_indice,
     p4_concentracao,
     p5_retorno_volatilidade,
@@ -712,10 +713,35 @@ def secao_p2(con, gold, moeda: str) -> None:
     )
 
 
+def aviso_p3_fora(fora: pd.DataFrame, rotulos: dict[int, str]) -> str:
+    """Coleções fora da P3 (T-60): sigla (ou group_id), período que ela tem e motivo, uma por linha."""
+    linhas = [
+        f"- {rotulos.get(int(r.group_id), f'group_id {int(r.group_id)}')}: "
+        f"{formatar_data(r.primeiro)} a {formatar_data(r.ultimo)}, {r.motivo}"
+        for r in fora.itertuples()
+    ]
+    return "Coleções fora da P3, com menos de 2 dias em comum com o período da DRI:\n" + "\n".join(linhas)
+
+
 def secao_p3(con, gold, moeda: str, rotulos: dict[int, str], so_dri: bool) -> None:
     texto.subheader("P3: valor da coleção em índice base 100")
-    if so_dri:
+    # T-60: a DRI sempre entra; coleção com menos de 2 dias em comum com ela fica fora, com aviso
+    colecoes = p3_colecoes(con, "fato_preco_diario").df()
+    fora = colecoes[~colecoes["incluida"].astype(bool)]
+    incluidas = sorted(int(g) for g in colecoes.loc[colecoes["incluida"].astype(bool), "group_id"])
+    if so_dri or incluidas == [GROUP_ID_DRI]:
         texto.warning(AVISO_OUTRAS_COLECOES)
+    if len(fora):
+        texto.warning(aviso_p3_fora(fora, rotulos))
+    dias_comuns = int(colecoes["dias_comuns"].iloc[0]) if len(colecoes) else 0
+    if len(incluidas) > 1 and dias_comuns <= 1:
+        data_base = formatar_data(colecoes["data_base"].iloc[0])
+        inicio = (
+            f"A DRI e as coleções exibidas têm um único dia comum ({data_base})"
+            if dias_comuns == 1
+            else f"A DRI e as coleções exibidas não têm nenhum dia com preço em todas a partir de {data_base}"
+        )
+        texto.warning(f"{inicio}: a base 100 não tem um período comum para comparar as séries (P-09).")
     p3 = p3_indice(
         con, "fato_preco_diario", "dim_produto", "fato_cambio_diario", coluna=COLUNA_MOEDA[moeda]
     ).df()
@@ -725,7 +751,8 @@ def secao_p3(con, gold, moeda: str, rotulos: dict[int, str], so_dri: bool) -> No
     base = p3["data"].min()
     cestas = p3[p3["serie"] != "PTAX"].groupby("group_id")["itens_cesta"].first()
     texto.caption(
-        f"Base 100 em {formatar_data(base)}, o primeiro dia comum às coleções; PTAX de venda tracejada; "
+        f"Base 100 em {formatar_data(base)}, o primeiro dia comum entre a DRI e as coleções exibidas; "
+        "PTAX de venda tracejada; "
         "DRI destacada. Itens por cesta fixa: "
         + ", ".join(f"{rotulos.get(int(g), g)} {int(n)}" for g, n in cestas.items())
         + "."

@@ -1,4 +1,4 @@
-"""Testes das métricas P3 e P4 (T-37; RF-17, RF-18).
+"""Testes das métricas P3 e P4 (T-37, T-60; RF-17, RF-18).
 
 DuckDB local em memória; rede bloqueada (conftest).
 """
@@ -8,7 +8,7 @@ import datetime as dt
 import duckdb
 import pytest
 
-from tcg.gold.perguntas import p3_indice, p4_concentracao
+from tcg.gold.perguntas import p3_colecoes, p3_indice, p4_concentracao
 
 TOL = 1e-9
 D1, D2, D3, D4, D5 = (dt.date(2026, 11, d) for d in range(1, 6))
@@ -142,6 +142,95 @@ def test_p3_so_com_a_dri():
     assert [r["indice"] for r in _serie(linhas, str(GID))] == pytest.approx(
         [100, 100 * 12 * COT[D2] / (10 * COT[D1])])
     assert [r["data"] for r in _serie(linhas, "PTAX")] == [D1, D2]
+
+
+# ---------------------------------------------------------------- P3: seleção das coleções (T-60)
+
+
+def _dia(mes, d):
+    return dt.date(2026, mes, d)
+
+
+def _periodo(con, gid, inicio, fim, usd=10.0):
+    """Uma carta com preço em todos os dias de `inicio` a `fim`, e PTAX 5,00 nos dias sem cotação."""
+    pid = 100 + gid % 1000
+    _produto(con, pid, group_id=gid)
+    dia = inicio
+    while dia <= fim:
+        if dia not in COT:
+            existe = con.execute("SELECT count(*) FROM fato_cambio WHERE data = ?", [dia]).fetchone()[0]
+            if not existe:
+                con.execute("INSERT INTO fato_cambio VALUES (?, 4.99, 5.0, ?, 0.0, false)", [dia, dia])
+        cot = COT.get(dia, 5.0)
+        con.execute("INSERT INTO fato VALUES (?, ?, ?, 'Normal', ?, ?, ?)", [dia, pid, gid, usd, cot, usd * cot])
+        dia += dt.timedelta(days=1)
+        usd += 1.0
+
+
+def _colecoes(con):
+    return {r["group_id"]: r for r in _linhas(p3_colecoes(con, "fato"))}
+
+
+def test_p3_colecao_sem_dias_em_comum_com_a_dri_fica_fora_e_base_e_o_primeiro_dia_comum():
+    """Critério da T-60: DRI de 03/11 a 01/12, A de 14/11 a 01/12 e B só em 02/12."""
+    a, b = 11111, 22222
+    con = _con()
+    _periodo(con, GID, _dia(11, 3), _dia(12, 1))
+    _periodo(con, a, _dia(11, 14), _dia(12, 1))
+    _periodo(con, b, _dia(12, 2), _dia(12, 2))
+
+    colecoes = _colecoes(con)
+    assert colecoes[GID]["incluida"] and colecoes[GID]["motivo"] is None
+    assert colecoes[a]["incluida"] and colecoes[a]["dias_em_comum"] == 18 and colecoes[a]["motivo"] is None
+    assert not colecoes[b]["incluida"] and colecoes[b]["dias_em_comum"] == 0
+    assert (colecoes[b]["primeiro"], colecoes[b]["ultimo"]) == (_dia(12, 2), _dia(12, 2))
+    assert colecoes[b]["motivo"] == "menos de 2 dias em comum com o período da DRI, 03/11 a 01/12"
+    assert colecoes[GID]["data_base"] == _dia(11, 14)
+    assert colecoes[GID]["dias_comuns"] == 18
+
+    linhas = _linhas(p3_indice(con, "fato", "dim_produto", "fato_cambio"))
+    assert {r["serie"] for r in linhas} == {str(GID), str(a), "PTAX"}
+    for serie in (str(GID), str(a), "PTAX"):
+        primeira = _serie(linhas, serie)[0]
+        assert primeira["data"] == _dia(11, 14)
+        assert primeira["indice"] == pytest.approx(100, abs=TOL)
+    assert len(_serie(linhas, str(GID))) == 18
+    assert all(r["destaque"] for r in _serie(linhas, str(GID)))
+    assert max(r["data"] for r in _serie(linhas, "PTAX")) == _dia(12, 1)
+
+
+def test_p3_um_unico_dia_comum_entre_as_colecoes_incluidas():
+    """C e D têm 2 dias em comum com a DRI cada uma, mas só 30/11 é comum a todas."""
+    c, d = 33333, 44444
+    con = _con()
+    _periodo(con, GID, _dia(11, 3), _dia(12, 1))
+    _periodo(con, c, _dia(11, 29), _dia(11, 30))
+    _periodo(con, d, _dia(11, 30), _dia(12, 1))
+
+    colecoes = _colecoes(con)
+    assert all(colecoes[g]["incluida"] for g in (GID, c, d))
+    assert colecoes[c]["dias_em_comum"] == 2 and colecoes[d]["dias_em_comum"] == 2
+    assert colecoes[GID]["data_base"] == _dia(11, 30)
+    assert colecoes[GID]["dias_comuns"] == 1
+
+    linhas = _linhas(p3_indice(con, "fato", "dim_produto", "fato_cambio"))
+    assert {r["serie"] for r in linhas} == {str(GID), str(c), str(d), "PTAX"}
+    assert min(r["data"] for r in linhas) == _dia(11, 30)
+
+
+def test_p3_colecao_com_um_dia_em_comum_fica_fora():
+    """Exatamente 1 dia em comum (01/12, último da DRI) não basta; 2 dias bastam."""
+    um, dois = 55555, 66666
+    con = _con()
+    _periodo(con, GID, _dia(11, 3), _dia(12, 1))
+    _periodo(con, um, _dia(12, 1), _dia(12, 2))
+    _periodo(con, dois, _dia(11, 30), _dia(12, 2))
+
+    colecoes = _colecoes(con)
+    assert not colecoes[um]["incluida"] and colecoes[um]["dias_em_comum"] == 1
+    assert colecoes[dois]["incluida"] and colecoes[dois]["dias_em_comum"] == 2
+    linhas = _linhas(p3_indice(con, "fato", "dim_produto", "fato_cambio"))
+    assert {r["serie"] for r in linhas} == {str(GID), str(dois), "PTAX"}
 
 
 def test_p3_coluna_invalida():

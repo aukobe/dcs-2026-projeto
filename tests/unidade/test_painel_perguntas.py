@@ -39,6 +39,13 @@ PRODUTOS_DRI = {
 # Só com preço em 01/11 e 04/11: sem retorno diário válido, volatilidade nula, fora do
 # gráfico da P5; é o item mais caro da P5, mas não pode ser o padrão do seletor
 PRODUTOS_LACUNA = {50: ("Carta com lacunas", "carta", "Ultra Rare", 400.0, 424.0)}
+# T-60: coleções extras da P3, com a carta da outra coleção em outros dias.
+# BBB só tem 05/11, depois do último dia da DRI (04/11): fica fora da P3.
+# CCC (01 e 02/11) e DDD (02 e 03/11) têm 2 dias em comum com a DRI, mas só 02/11 é comum a todas.
+BBB, CCC, DDD = 55555, 66666, 77777
+DIA_05 = dt.date(2026, 11, 5)
+EXTRAS = {BBB: ("BBB", [DIA_05]), CCC: ("CCC", DIAS[:2]), DDD: ("DDD", DIAS[1:3])}
+AVISO_P3_FORA = "Coleções fora da P3, com menos de 2 dias em comum com o período da DRI"
 # A outra coleção começa em 02/11: o primeiro dia comum da P3 é 02/11
 PRODUTOS_OUTRA = {
     1: ("Outra carta A", "carta", "Rare", 20.0, 25.0),
@@ -91,12 +98,14 @@ def _gravar(con, sql, destino):
     con.execute(f"COPY ({sql}) TO '{destino}' (FORMAT parquet)")
 
 
-def _gold(pasta: Path, com_outra: bool) -> Path:
+def _gold(pasta: Path, com_outra: bool, extras: tuple = ()) -> Path:
     con = duckdb.connect()
     fato, prod = [], []
     colecoes = [(GID, PRODUTOS_DRI, DIAS), (GID, PRODUTOS_LACUNA, [DIAS[0], DIAS[-1]])]
     if com_outra:
         colecoes.append((OUTRA, PRODUTOS_OUTRA, DIAS[1:]))
+    for gid in extras:
+        colecoes.append((gid, PRODUTOS_OUTRA, EXTRAS[gid][1]))
     for gid, produtos, dias in colecoes:
         for pid, (nome, tipo, raridade, usd1, usd4) in produtos.items():
             rar = "NULL" if raridade is None else f"'{raridade}'"
@@ -105,8 +114,9 @@ def _gold(pasta: Path, com_outra: bool) -> Path:
                 f"'https://img.exemplo/{gid}/{pid}.jpg', 'https://tcg.exemplo/{gid}/{pid}')"
             )
             for k, dia in enumerate(dias):
-                usd = _preco(usd1, usd4, k * 3 / (len(dias) - 1))
-                fato.append(f"(DATE '{dia}', {pid}, {gid}, 'Normal', {usd}, {COT[dia]}, {usd * COT[dia]})")
+                usd = _preco(usd1, usd4, k * 3 / max(len(dias) - 1, 1))
+                cot = COT.get(dia, 5.5)
+                fato.append(f"(DATE '{dia}', {pid}, {gid}, 'Normal', {usd}, {cot}, {usd * cot})")
     _gravar(
         con,
         "SELECT CAST(data AS DATE) AS data, product_id::INTEGER AS product_id, group_id::INTEGER AS group_id, "
@@ -141,6 +151,7 @@ def _gold(pasta: Path, com_outra: bool) -> Path:
     linhas_colecao = [f"({GID}, 'SV10: Destined Rivals', 'DRI')"]
     if com_outra:
         linhas_colecao.append(f"({OUTRA}, 'Outra Colecao', 'OUT')")
+    linhas_colecao += [f"({gid}, 'Colecao {EXTRAS[gid][0]}', '{EXTRAS[gid][0]}')" for gid in extras]
     _gravar(
         con,
         "SELECT group_id::INTEGER AS group_id, nome, sigla, DATE '2025-05-30' AS data_lancamento, "
@@ -153,10 +164,10 @@ def _gold(pasta: Path, com_outra: bool) -> Path:
 
 @pytest.fixture
 def painel(tmp_path, monkeypatch):
-    def _abrir(com_outra=True):
-        pasta = tmp_path / ("duas" if com_outra else "so_dri")
+    def _abrir(com_outra=True, extras=()):
+        pasta = tmp_path / (("duas" if com_outra else "so_dri") + "".join(f"_{g}" for g in extras))
         pasta.mkdir()
-        _gold(pasta, com_outra)
+        _gold(pasta, com_outra, extras)
         monkeypatch.setenv("PAINEL_GOLD_DIR", str(pasta))
         at = AppTest.from_file(str(APP), default_timeout=TIMEOUT).run()
         assert not at.exception, at.exception
@@ -288,6 +299,48 @@ def test_p3_base_comum_ptax_e_dri_destacada(painel):
     assert espessura["DRI"] > espessura["OUT"] and espessura["DRI"] > espessura["PTAX"]
     assert spec["encoding"]["strokeWidth"]["field"] == "espessura"
     assert _avisos_outras(at) == []
+
+
+def _avisos_p3_fora(at):
+    return [w.value for w in at.warning if AVISO_P3_FORA in w.value]
+
+
+def test_p3_colecao_sem_dias_em_comum_fica_fora_com_aviso(painel):
+    """T-60: BBB só em 05/11, depois do último dia da DRI; a P3 segue com DRI, OUT e PTAX desde 02/11."""
+    at, _ = painel(extras=(BBB,))
+    (aviso,) = _avisos_p3_fora(at)
+    assert aviso.splitlines()[1:] == [
+        "- BBB: 05/11 a 05/11, menos de 2 dias em comum com o período da DRI, 01/11 a 04/11"
+    ]
+    assert "OUT" not in aviso
+    _, dados = _grafico(at, TITULO_P3)
+    assert set(dados["serie"]) == {"DRI", "OUT", "PTAX"}
+    base = {s: v for d, s, v in zip(dados["data"], dados["serie"], dados["valor"]) if d.date() == DIAS[1]}
+    assert base == {s: pytest.approx(100.0) for s in ("DRI", "OUT", "PTAX")}
+    espessura = dict(zip(dados["serie"], dados["espessura"]))
+    assert espessura["DRI"] > espessura["OUT"]  # DRI destacada
+    assert _avisos_outras(at) == []
+    assert not [w.value for w in at.warning if "P-09" in w.value]
+
+
+def test_p3_so_dri_e_colecao_fora_avisa_falta_de_outras(painel):
+    at, _ = painel(com_outra=False, extras=(BBB,))
+    assert len(_avisos_p3_fora(at)) == 1
+    assert len(_avisos_outras(at)) == 1  # só na P3: P4 e P5 têm a BBB
+    _, dados = _grafico(at, TITULO_P3)
+    assert set(dados["serie"]) == {"DRI", "PTAX"}
+    assert len([v for s, v in zip(dados["serie"], dados["valor"]) if s == "DRI" and v is not None]) > 1
+
+
+def test_p3_um_unico_dia_comum_avisa(painel):
+    """CCC (01 e 02/11) e DDD (02 e 03/11): as duas ficam, e só 02/11 é comum a todas (P-09)."""
+    at, _ = painel(com_outra=False, extras=(CCC, DDD))
+    assert _avisos_p3_fora(at) == []
+    (aviso,) = [w.value for w in at.warning if "P-09" in w.value]
+    assert "único dia comum (02/11)" in aviso
+    _, dados = _grafico(at, TITULO_P3)
+    assert set(dados["serie"]) == {"DRI", "CCC", "DDD", "PTAX"}
+    assert min(d.date() for d, v in zip(dados["data"], dados["valor"]) if v is not None) == DIAS[1]
 
 
 # ---------------------------------------------------------------- P4 (RF-18)
