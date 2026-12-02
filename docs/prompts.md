@@ -73,7 +73,7 @@ Histórico dos prompts usados com agentes de IA em cada etapa do projeto e do re
 | 2026-11-16 | T-54 | texto completo em [Prompt da T-54 – Matriz de rastreabilidade (2026-11-16)](#prompt-da-t-54--matriz-de-rastreabilidade-2026-11-16) | matriz com 41 linhas (40 atendidos, 1 parcial: RNF-13); revisão do autor: amostra de três linhas "atendido" com semente 54 (RF-09, RNF-01, RNF-08; 8 testes, 8 passed); colunas Decisão e Razão mantidas, com desvio registrado em relação ao formato literal do prompt 11.2; nome do teste corrigido em `docs/atam.md`; nota sobre `scripts/hipoteses_bruto.py`, `tests/unidade/test_hipoteses_bruto.py` e os `__init__.py`; T-54 marcada como [x]; evidência em `docs/evidencias/T-54_rastreabilidade.txt` |
 | 2026-11-17 | T-55 | texto completo em [Prompt da T-55 – Registro de pendências (2026-11-17)](#prompt-da-t-55--registro-de-pendências-2026-11-17) | rascunho mostrado antes de gravar; aprovado com ajustes do autor: evidência `docs/evidencias/T-55_pendencias.txt`; categoria `entrega` criada para P-02 e P-04, só a P-01 como `limitador`; P-03 passou a `funcional` (as ações já rodam forçadas no Node.js 24); "a ASC (24541)" na pergunta 3; regra de tarefa nova antes de qualquer código em "Como ler"; `docs/pendencias_aula08.md` com 15 pendências (1 limitador, 2 entrega, 7 funcional, 3 documentação, 2 cosmético) e 4 perguntas para a mentoria; verificação `test -s` com código 0 e conferência das colunas de cada linha sem falta |
 | 2026-11-17 | T-56 | texto completo em [Prompt da T-56 – Autoauditoria final (2026-11-17)](#prompt-da-t-56--autoauditoria-final-2026-11-17) | relatório aprovado pelo autor sem alterações; 13 itens cumpridos e 1 parcial (item 9, dois commits fora da convenção), nenhum limitador encontrado; duas lacunas novas viraram P-16 (L-08) e P-17 (L-11) em `docs/pendencias_aula08.md`, as duas `aceita`; verificação com código de saída 0 e nenhum outro arquivo no `git diff`; evidência em `docs/evidencias/T-56_auditoria.txt` |
-| 2026-12-02 | T-59 (etapa 1, especificação) | texto completo em [Prompt da T-59 – Placar com coleção fora do contrato (2026-12-02)](#prompt-da-t-59--placar-com-coleção-fora-do-contrato-2026-12-02) | diagnóstico rodado pelo autor: 7 coleções, esquema e tipos corretos em todas, pares (data, carteira) repetidos em 23237, 24325 e 24688 e carteira "PPP" em 23237; ajuste pedido e feito: carteira fora dos cinco nomes do contrato também deixa a coleção fora do placar, com motivo no aviso, na T-59 e no RF-28; aguardando revisão; sem código |
+| 2026-12-02 | T-59 (etapa 1, especificação) | texto completo em [Prompt da T-59 – Placar com coleção fora do contrato (2026-12-02)](#prompt-da-t-59--placar-com-coleção-fora-do-contrato-2026-12-02) | diagnóstico rodado pelo autor: 7 coleções, esquema e tipos corretos em todas, pares (data, carteira) repetidos em 23237, 24325 e 24688 e carteira "PPP" em 23237; ajuste pedido e feito: carteira fora dos cinco nomes do contrato também deixa a coleção fora do placar, com motivo no aviso, na T-59 e no RF-28; implementação (etapa 2, depois de "pode implementar"): `dashboard/app.py` e `tests/unidade/test_painel_carteiras.py`, 7 testes novos; verificação `pytest tests/unidade/test_painel_carteiras.py` (30 passed) e `make test` (470 passed); T-59 marcada como [x]; aguardando revisão do autor |
 
 ## Prompt da etapa 0 – Esqueleto
 
@@ -1411,5 +1411,38 @@ Resultado:
 - `specs/tasks.md`, T-59: novo motivo "carteira fora do contrato" (valor de `carteira` fora de selado, cesta_raras, propria, dolar e cdi), conferido por group_id em `placar_turma` com a duplicidade; coleção com mais de um motivo tem todos listados; a origem cita o diagnóstico. O critério ganhou a 66666 (carteira "PPP") e a 77777 (repetidos e "PPP", como a 23237 real), com o motivo esperado de cada uma.
 - `specs/spec.md`, RF-28: regra com o novo motivo e "todos os motivos" no aviso; o critério "E" inclui a coleção com carteira fora dos cinco nomes.
 - Esperado com os dados reais depois da T-59: 23237, 24325 e 24688 fora do placar, com aviso; 24073, 24269, 24380 e 24541 no placar.
+
+Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.
+
+### Implementação da T-59 (2026-12-02)
+
+Prompt do autor: `pode implementar`.
+
+Resultado:
+- `dashboard/app.py`:
+  - `TIPOS_GOLD_TURMA` com o contrato do RF-26; `COLUNAS_GOLD_TURMA` passa a derivar dele.
+  - `carregar_gold_turma` lista os arquivos (pasta local ou `glob` no S3), confere colunas e tipos de cada um com `DESCRIBE` (`motivos_esquema`) e só une os que estão no contrato. Devolve `(tabela, fora)`, com os motivos por group_id da pasta `group_id=<id>` (ou pelo nome da pasta, se não estiver nesse formato).
+  - `colecoes_fora_do_contrato` e `separar_contrato`: pares (data, carteira) repetidos e carteira fora das cinco do contrato (nulo incluído), por group_id; `placar_turma` usa só as coleções no contrato e devolve os motivos em `"fora"`.
+  - `secao_placar` mostra um único aviso, uma coleção por linha, com sigla e group_id (ou só o group_id) e todos os motivos; coleção fora do contrato não entra em "sem gold_turma"; sem nenhuma coleção no contrato, avisa e para antes do placar.
+- `tests/unidade/test_painel_carteiras.py`: as coleções inválidas do critério usam a série da OUTB, que mudaria o "2 de 3" e o "1 de 3" se entrasse no placar. A 33333 é a OUTC que já existia no teste (tem silver na gold), agora com gold_turma repetida. Sete testes novos: placar com as cinco inválidas, só a DRI e a 33333, seletor da perda máxima com inválidas, `motivos_esquema`, função pura com carteira nula e par repetido, seção só com coleções fora do contrato e leitura que separa arquivos fora do esquema.
+- Verificação: `.venv/bin/python -m pytest tests/unidade/test_painel_carteiras.py -q` com 30 passed; `make test` com 470 passed.
+- Não rodado: o painel com os dados reais (`make painel`), que exige o `.env` e o data lake. O esperado é 23237, 24325 e 24688 no aviso e 24073, 24269, 24380 e 24541 no placar.
+
+Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.
+
+### Evidência e rastreabilidade da T-59 (2026-12-02)
+
+Prompt do autor:
+
+```text
+Antes do commit:
+1. Salve a saída da verificação da T-59 em docs/evidencias/T-59_placar_contrato.txt, se ainda não salvou.
+2. Atualize em docs/rastreabilidade.md só a linha do RF-28: acrescente na coluna Evidência os testes novos da T-59 (nomes confirmados com .venv/bin/python -m pytest --collect-only -q) e a evidência T-59, e na Razão a regra de excluir com aviso a coleção fora do contrato. Não mude outras linhas.
+3. Registre em docs/prompts.md. Não faça commit.
+```
+
+Resultado:
+- `docs/evidencias/T-59_placar_contrato.txt`: saída de `.venv/bin/python -m pytest tests/unidade/test_painel_carteiras.py -v` (30 passed, código 0) e de `make test` (470 passed, código 0), executados de novo nesta etapa. Conferido sem nenhum valor de credencial: só aparecem nomes de testes com `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` e `secrets`.
+- `docs/rastreabilidade.md`, só a linha do RF-28: na Evidência, os sete testes novos, com nomes conferidos por `--collect-only -q`, e `docs/evidencias/T-59_placar_contrato.txt`; na Razão, a regra de excluir com aviso a coleção fora do contrato. O commit da T-59 não entrou na linha porque ainda não existe. O cabeçalho da matriz (T-54, 463 testes coletados) ficou como estava.
 
 Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.

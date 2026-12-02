@@ -31,7 +31,10 @@ lê `composicao_carteira`, `liquidacao_carteira`, `liquidacao_item` e
 `metricas_carteira` da gold da DRI (gravadas pelo `make gold`, T-44), sem
 recalcular carteira nenhuma; a aba "Placar da turma" lê
 `gold_turma/carteira/*/carteira.parquet` de todas as coleções, somente leitura,
-e só agrega retorno no último dia e perda máxima. Gancho de teste e de
+e só agrega retorno no último dia e perda máxima. Coleção com gold_turma fora
+do contrato do RF-26 (coluna ausente, tipo errado, mais de uma linha por data ×
+carteira ou carteira fora das cinco) fica fora do placar, com um aviso que lista
+o group_id e todos os motivos (T-59). Gancho de teste e de
 desenvolvimento: `PAINEL_GOLD_TURMA_DIR` aponta para uma pasta com
 `group_id=<id>/carteira.parquet`; com `PAINEL_GOLD_DIR` e sem ele, o placar não
 vai ao S3 e avisa que a gold_turma não está configurada.
@@ -78,7 +81,16 @@ VARIAVEL_GOLD_LOCAL = "PAINEL_GOLD_DIR"
 TABELAS_CARTEIRA = ("composicao_carteira", "liquidacao_carteira", "liquidacao_item", "metricas_carteira")
 VARIAVEL_GOLD_TURMA_LOCAL = "PAINEL_GOLD_TURMA_DIR"
 PREFIXO_GOLD_TURMA = "gold_turma/carteira"
-COLUNAS_GOLD_TURMA = ("data", "group_id", "carteira", "valor_brl", "retorno_acumulado", "taxa_venda")
+# Contrato da gold_turma (RF-26): coluna → tipo DuckDB. Arquivo fora dele fica fora do placar (T-59)
+TIPOS_GOLD_TURMA = {
+    "data": "DATE",
+    "group_id": "INTEGER",
+    "carteira": "VARCHAR",
+    "valor_brl": "DOUBLE",
+    "retorno_acumulado": "DOUBLE",
+    "taxa_venda": "DOUBLE",
+}
+COLUNAS_GOLD_TURMA = tuple(TIPOS_GOLD_TURMA)
 
 MOEDAS = ("reais", "dólar")
 COLUNA_MOEDA = {"reais": "market_price_brl", "dólar": "market_price"}
@@ -182,10 +194,11 @@ def fonte_gold() -> str:
     return pasta or "s3"
 
 
-def _sql_gold_turma(origem: str) -> str:
+def _sql_gold_turma(arquivos: list[str]) -> str:
     colunas = ", ".join(c if c != "data" else "CAST(data AS DATE) AS data" for c in COLUNAS_GOLD_TURMA)
+    lista = "[" + ", ".join(_literal(a) for a in arquivos) + "]"
     return (
-        f"SELECT {colunas} FROM read_parquet({_literal(origem)}, "
+        f"SELECT {colunas} FROM read_parquet({lista}, "
         "hive_partitioning = false, union_by_name = true) ORDER BY group_id, carteira, data"
     )
 
@@ -194,20 +207,65 @@ def _gold_turma_vazia() -> pd.DataFrame:
     return pd.DataFrame(columns=list(COLUNAS_GOLD_TURMA))
 
 
+_PASTA_GROUP_ID = re.compile(r"group_id=(-?\d+)")
+
+
+def _id_da_pasta(arquivo: str) -> int | str:
+    """group_id da pasta `group_id=<id>` do arquivo; sem esse formato, o nome da pasta."""
+    pasta = str(arquivo).replace("\\", "/").rsplit("/", 2)[-2]
+    achado = _PASTA_GROUP_ID.fullmatch(pasta)
+    return int(achado.group(1)) if achado else pasta
+
+
+def motivos_esquema(tipos: dict[str, str]) -> list[str]:
+    """Motivos de um arquivo estar fora do contrato (RF-26), a partir de coluna → tipo DuckDB (T-59)."""
+    ausentes = [c for c in TIPOS_GOLD_TURMA if c not in tipos]
+    errados = [f"{c} {tipos[c]}" for c, tipo in TIPOS_GOLD_TURMA.items() if c in tipos and str(tipos[c]).upper() != tipo]
+    motivos = []
+    if ausentes:
+        motivos.append("coluna ausente: " + ", ".join(ausentes))
+    if errados:
+        motivos.append("tipo errado: " + ", ".join(errados))
+    return motivos
+
+
+def _ler_gold_turma(con: duckdb.DuckDBPyConnection, arquivos: list[str]) -> tuple[pd.DataFrame, dict]:
+    """Confere o esquema de cada arquivo antes da união e lê só os que estão no contrato (T-59).
+
+    A checagem é por arquivo porque o `union_by_name` trocaria a coluna ausente
+    por nulo e converteria tipos divergentes para um tipo comum.
+    """
+    validos, fora = [], {}
+    for arquivo in arquivos:
+        descricao = con.sql(
+            f"DESCRIBE SELECT * FROM read_parquet({_literal(arquivo)}, hive_partitioning = false)"
+        ).fetchall()
+        motivos = motivos_esquema({linha[0]: linha[1] for linha in descricao})
+        if motivos:
+            fora.setdefault(_id_da_pasta(arquivo), []).extend(motivos)
+        else:
+            validos.append(arquivo)
+    if not validos:
+        return _gold_turma_vazia(), fora
+    return con.sql(_sql_gold_turma(validos)).df(), fora
+
+
 @st.cache_data(ttl=3600, show_spinner="Lendo a gold_turma...")
-def carregar_gold_turma(fonte: str) -> pd.DataFrame:
+def carregar_gold_turma(fonte: str) -> tuple[pd.DataFrame, dict]:
     """`gold_turma/carteira/` de todas as coleções, só leitura (RF-28).
 
     `fonte` é uma pasta local com `group_id=<id>/carteira.parquet` ou `"s3"`.
-    Sem nenhum arquivo, devolve uma tabela vazia; só as colunas do contrato.
+    Devolve a tabela dos arquivos com colunas e tipos do contrato (só as colunas
+    do contrato; vazia sem nenhum arquivo válido) e, por group_id da pasta, os
+    motivos dos arquivos fora dele (T-59).
     """
     if fonte != "s3":
-        pasta = Path(fonte)
-        if not any(pasta.glob("*/carteira.parquet")):
-            return _gold_turma_vazia()
+        arquivos = sorted(str(a) for a in Path(fonte).glob("*/carteira.parquet"))
+        if not arquivos:
+            return _gold_turma_vazia(), {}
         con = duckdb.connect()
         try:
-            return con.sql(_sql_gold_turma(str(pasta / "*" / "carteira.parquet"))).df()
+            return _ler_gold_turma(con, arquivos)
         finally:
             con.close()
 
@@ -217,10 +275,14 @@ def carregar_gold_turma(fonte: str) -> pd.DataFrame:
     config = ler_config_minio()
     con = conectar(config)
     try:
-        return con.sql(_sql_gold_turma(caminho_s3(config.bucket, f"{PREFIXO_GOLD_TURMA}/*/carteira.parquet"))).df()
+        padrao = caminho_s3(config.bucket, f"{PREFIXO_GOLD_TURMA}/*/carteira.parquet")
+        arquivos = [linha[0] for linha in con.sql(f"SELECT file FROM glob({_literal(padrao)}) ORDER BY file").fetchall()]
+        if not arquivos:
+            return _gold_turma_vazia(), {}
+        return _ler_gold_turma(con, arquivos)
     except duckdb.IOException as erro:
         if "No files found" in str(erro):
-            return _gold_turma_vazia()
+            return _gold_turma_vazia(), {}
         raise
     finally:
         con.close()
@@ -1006,16 +1068,57 @@ def secao_carteiras(carteiras: dict[str, pd.DataFrame], dim_produto: pd.DataFram
 # ---------------------------------------------------------------- placar da turma (T-47)
 
 
+def _plural(n: int, singular: str, plural: str) -> str:
+    return f"{n} {singular if n == 1 else plural}"
+
+
+def colecoes_fora_do_contrato(gold_turma: pd.DataFrame) -> dict[int, list[str]]:
+    """Motivos, por group_id, das coleções com dados fora do contrato do RF-26 (T-59).
+
+    Fora do contrato: mais de uma linha por data × carteira, ou valor de
+    `carteira` fora das cinco do contrato (nulo incluído). Colunas e tipos são
+    conferidos antes, por arquivo, em `carregar_gold_turma`.
+    """
+    fora: dict[int, list[str]] = {}
+    if gold_turma.empty:
+        return fora
+    gt = gold_turma.assign(data=pd.to_datetime(gold_turma["data"]))
+    for gid, g in gt.groupby("group_id", sort=True):
+        motivos = []
+        repetidos = int((g.groupby(["data", "carteira"], dropna=False).size() > 1).sum())
+        if repetidos:
+            motivos.append(
+                "mais de uma linha por data × carteira ("
+                + _plural(repetidos, "par repetido", "pares repetidos") + ")"
+            )
+        estranhas = sorted({"nulo" if _nulo(c) else str(c) for c in g["carteira"].unique() if _nulo(c) or c not in CARTEIRAS})
+        if estranhas:
+            motivos.append("carteira fora do contrato: " + ", ".join(estranhas))
+        if motivos:
+            fora[int(gid)] = motivos
+    return fora
+
+
+def separar_contrato(gold_turma: pd.DataFrame) -> tuple[pd.DataFrame, dict[int, list[str]]]:
+    """Linhas das coleções no contrato e motivos das que ficam fora (T-59)."""
+    fora = colecoes_fora_do_contrato(gold_turma)
+    if not fora:
+        return gold_turma, fora
+    return gold_turma[~gold_turma["group_id"].isin(list(fora))], fora
+
+
 def placar_turma(gold_turma: pd.DataFrame, carteira_perda: str = "cesta_raras") -> dict:
     """Placar a partir da gold_turma de todas as coleções (RF-28), sem recalcular carteiras.
 
-    Por coleção: retorno acumulado no último dia de cada carteira e perda máxima
+    Coleção fora do contrato do RF-26 (`colecoes_fora_do_contrato`) fica fora do
+    placar e dos denominadores, com os motivos em `"fora"` (T-59). Por coleção: retorno acumulado no último dia de cada carteira e perda máxima
     da série de valor_brl (`perda_maxima` da T-43). "Superou" é comparação
     estrita (empate não conta); o denominador conta só as coleções com as duas
     carteiras com valor no último dia. A menor perda máxima é da
     `carteira_perda`; empates entram todos.
     """
-    gt = gold_turma.assign(data=pd.to_datetime(gold_turma["data"]))
+    validas, fora = separar_contrato(gold_turma)
+    gt = validas.assign(data=pd.to_datetime(validas["data"]))
     resumo = []
     for gid, g in gt.groupby("group_id", sort=True):
         ultimo = g["data"].max()
@@ -1058,10 +1161,37 @@ def placar_turma(gold_turma: pd.DataFrame, carteira_perda: str = "cesta_raras") 
         "cesta_dolar": contagem("cesta_superou_dolar"),
         "menor_perda": menor,
         "valor_menor_perda": valor_menor,
+        "fora": fora,
     }
 
 
-def secao_placar(gold_turma: pd.DataFrame | None, erro: str | None, fato: pd.DataFrame, dim_colecao: pd.DataFrame) -> None:
+def _chave_fora(gid) -> tuple:
+    return (0, gid, "") if isinstance(gid, int) else (1, 0, str(gid))
+
+
+def aviso_fora_do_contrato(fora: dict, dim_colecao: pd.DataFrame) -> str:
+    """Lista, uma coleção por linha, o group_id (com a sigla, se houver) e todos os motivos (T-59)."""
+    rotulos = rotulos_colecoes(dim_colecao, [g for g in fora if isinstance(g, int)])
+    linhas = []
+    for gid in sorted(fora, key=_chave_fora):
+        if isinstance(gid, int):
+            rotulo = rotulos[gid]
+            nome = rotulo if rotulo == f"group_id {gid}" else f"{rotulo} (group_id {gid})"
+        else:
+            nome = f"pasta `{gid}`"
+        linhas.append(f"- {nome}: {'; '.join(fora[gid])}")
+    return (
+        "Coleções com gold_turma fora do contrato (RF-26), ignoradas no placar:\n" + "\n".join(linhas)
+    )
+
+
+def secao_placar(
+    gold_turma: pd.DataFrame | None,
+    erro: str | None,
+    fato: pd.DataFrame,
+    dim_colecao: pd.DataFrame,
+    fora_esquema: dict | None = None,
+) -> None:
     texto.subheader("Placar da turma")
     texto.caption(
         "Lê `gold_turma/carteira/` de todas as coleções disponíveis, somente leitura (RF-28), "
@@ -1073,8 +1203,18 @@ def secao_placar(gold_turma: pd.DataFrame | None, erro: str | None, fato: pd.Dat
     if gold_turma is None:
         texto.info(f"gold_turma não configurada: com `{VARIAVEL_GOLD_LOCAL}`, defina também `{VARIAVEL_GOLD_TURMA_LOCAL}`.")
         return
+    # T-59: coleções fora do contrato saem do placar, com aviso; as demais seguem
+    gold_turma, fora_dados = separar_contrato(gold_turma)
+    fora = {gid: list(motivos) for gid, motivos in (fora_esquema or {}).items()}
+    for gid, motivos in fora_dados.items():
+        fora.setdefault(gid, []).extend(motivos)
+    if fora:
+        texto.warning(aviso_fora_do_contrato(fora, dim_colecao))
     if gold_turma.empty:
-        texto.warning("Nenhuma gold_turma encontrada em `gold_turma/carteira/`: rode `make gold`.")
+        if fora:
+            texto.warning("Nenhuma coleção da gold_turma está no contrato: o placar fica vazio.")
+        else:
+            texto.warning("Nenhuma gold_turma encontrada em `gold_turma/carteira/`: rode `make gold`.")
         return
     ids = sorted(int(g) for g in gold_turma["group_id"].dropna().unique())
     ids_gold = sorted(int(g) for g in fato["group_id"].dropna().unique())
@@ -1083,7 +1223,7 @@ def secao_placar(gold_turma: pd.DataFrame | None, erro: str | None, fato: pd.Dat
         texto.warning("A gold_turma da DRI não foi encontrada: rode `make gold`.")
     if ids == [GROUP_ID_DRI]:
         texto.warning(AVISO_PLACAR_SO_DRI)
-    sem_turma = [g for g in ids_gold if g not in ids]
+    sem_turma = [g for g in ids_gold if g not in ids and g not in fora]
     if sem_turma:
         texto.warning(
             "Coleções com silver na gold, mas sem gold_turma (fora do placar): "
@@ -1149,11 +1289,11 @@ def main() -> None:
 
     gold = dict(gold)
     carteiras = {t: gold.pop(t) for t in TABELAS_CARTEIRA if t in gold}
-    turma, erro_turma = None, None
+    turma, erro_turma, fora_turma = None, None, None
     fonte_turma = fonte_gold_turma()
     if fonte_turma is not None:
         try:
-            turma = carregar_gold_turma(fonte_turma)
+            turma, fora_turma = carregar_gold_turma(fonte_turma)
         except Exception as erro:  # mensagem sem credenciais (RNF-08)
             erro_turma = type(erro).__name__
 
@@ -1188,7 +1328,7 @@ def main() -> None:
         with abas[6]:
             secao_carteiras(carteiras, dim_produto)
         with abas[7]:
-            secao_placar(turma, erro_turma, fato, dim_colecao)
+            secao_placar(turma, erro_turma, fato, dim_colecao, fora_turma)
     finally:
         con.close()
 

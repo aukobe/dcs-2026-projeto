@@ -60,6 +60,11 @@ from tcg.gold.construtor import TABELA_GOLD_TURMA, TABELAS_CARTEIRA, calcular_ca
 APP = Path(__file__).resolve().parents[2] / "dashboard" / "app.py"
 TIMEOUT = 60
 GID, OUTA, OUTB, OUTC = 24269, 11111, 22222, 33333
+# T-59: gold_turma fora do contrato do RF-26. OUTC (33333) tem silver na gold e grava
+# gold_turma com pares repetidos; as outras não estão na dim_colecao.
+SEM_RETORNO, VALOR_TEXTO, COM_PPP, REPETIDA_E_PPP = 44444, 55555, 66666, 77777
+INVALIDAS = (OUTC, SEM_RETORNO, VALOR_TEXTO, COM_PPP, REPETIDA_E_PPP)
+AVISO_FORA = "Coleções com gold_turma fora do contrato (RF-26), ignoradas no placar"
 DIAS = [dt.date(2026, 11, d) for d in (1, 2, 3, 4)]
 TAXA = 0.15
 AVISO_SO_DRI = "Faltam dados de outras coleções na gold_turma"
@@ -147,7 +152,34 @@ def _copiar(con, sql, destino: Path):
     con.execute(f"COPY ({sql}) TO '{destino}' (FORMAT parquet)")
 
 
-def _gold(pasta: Path, turma: Path, regra_propria: bool, com_outras: bool, cartas_caras: bool = False) -> None:
+def _gravar_turma(con, turma: Path, gid: int, dias, series, *, repetir=False, ppp=False,
+                  sem=None, tipo_valor="DOUBLE") -> None:
+    """gold_turma escrita à mão; os parâmetros nomeados a tiram do contrato (T-59)."""
+    linhas = [(d, c, v) for c, valores in series.items() for d, v in zip(dias, valores)]
+    if repetir:  # mais de uma linha por data × carteira
+        linhas += linhas[:2]
+    if ppp:  # carteira fora das cinco do contrato
+        linhas += [(d, "PPP", 1000.0) for d in dias]
+    valores = ", ".join(
+        f"(DATE '{d}', {gid}, '{c}', {v}, {v / 1000 - 1}, {0.0 if c in ('dolar', 'cdi') else TAXA})"
+        for d, c, v in linhas
+    )
+    colunas = [
+        "CAST(data AS DATE) AS data", "group_id::INTEGER AS group_id", "carteira",
+        f"valor_brl::{tipo_valor} AS valor_brl", "retorno_acumulado::DOUBLE AS retorno_acumulado",
+        "taxa_venda::DOUBLE AS taxa_venda",
+    ]
+    colunas = [c for c in colunas if not (sem and c.endswith(f" {sem}"))]
+    _copiar(
+        con,
+        f"SELECT {', '.join(colunas)} FROM (VALUES {valores}) "
+        "AS t(data, group_id, carteira, valor_brl, retorno_acumulado, taxa_venda)",
+        turma / f"group_id={gid}" / "carteira.parquet",
+    )
+
+
+def _gold(pasta: Path, turma: Path, regra_propria: bool, com_outras: bool, cartas_caras: bool = False,
+          invalidas: tuple = ()) -> None:
     """Gold da DRI (com OUTC só no fato), carteiras pelo código real e gold_turma."""
     con = duckdb.connect()
     fato, prod = [], []
@@ -211,33 +243,33 @@ def _gold(pasta: Path, turma: Path, regra_propria: bool, com_outras: bool, carta
 
     if com_outras:
         for gid, (dias, series) in OUTRAS.items():
-            linhas = [
-                f"(DATE '{d}', {gid}, '{c}', {v}, {v / 1000 - 1}, {0.0 if c in ('dolar', 'cdi') else TAXA})"
-                for c, valores in series.items()
-                for d, v in zip(dias, valores)
-            ]
-            _copiar(
-                con,
-                "SELECT CAST(data AS DATE) AS data, group_id::INTEGER AS group_id, carteira, "
-                "valor_brl::DOUBLE AS valor_brl, retorno_acumulado::DOUBLE AS retorno_acumulado, "
-                "taxa_venda::DOUBLE AS taxa_venda FROM (VALUES " + ", ".join(linhas)
-                + ") AS t(data, group_id, carteira, valor_brl, retorno_acumulado, taxa_venda)",
-                turma / f"group_id={gid}" / "carteira.parquet",
-            )
+            _gravar_turma(con, turma, gid, dias, series)
+    # T-59: as inválidas usam a série da OUTB (selado > cdi e cesta > dolar): se entrassem
+    # no placar, mudariam o "2 de 3" e o "1 de 3"
+    dias_b, series_b = OUTRAS[OUTB]
+    defeitos = {
+        OUTC: {"repetir": True},
+        SEM_RETORNO: {"sem": "retorno_acumulado"},
+        VALOR_TEXTO: {"tipo_valor": "VARCHAR"},
+        COM_PPP: {"ppp": True},
+        REPETIDA_E_PPP: {"repetir": True, "ppp": True},
+    }
+    for gid in invalidas:
+        _gravar_turma(con, turma, gid, dias_b, series_b, **defeitos[gid])
     con.close()
 
 
 @pytest.fixture
 def painel(tmp_path, monkeypatch):
-    def _abrir(regra_propria=True, com_outras=True, cartas_caras=False):
+    def _abrir(regra_propria=True, com_outras=True, cartas_caras=False, invalidas=()):
         nome = (
             f"{'propria' if regra_propria else 'pendente'}_{'turma' if com_outras else 'so_dri'}"
-            f"{'_caras' if cartas_caras else ''}"
+            f"{'_caras' if cartas_caras else ''}{''.join(f'_{g}' for g in invalidas)}"
         )
         pasta, turma = tmp_path / nome / "gold", tmp_path / nome / "gold_turma"
         pasta.mkdir(parents=True)
         turma.mkdir()
-        _gold(pasta, turma, regra_propria, com_outras, cartas_caras)
+        _gold(pasta, turma, regra_propria, com_outras, cartas_caras, invalidas)
         monkeypatch.setenv("PAINEL_GOLD_DIR", str(pasta))
         monkeypatch.setenv("PAINEL_GOLD_TURMA_DIR", str(turma))
         at = AppTest.from_file(str(APP), default_timeout=TIMEOUT).run()
@@ -476,6 +508,128 @@ def test_placar_funcao_pura_empate_e_denominador():
     assert placar["selado_cdi"] == (1, 2)  # empate no group_id 1 não conta
     assert placar["cesta_dolar"] == (0, 0)  # dolar sem valor: nenhuma coleção comparável
     assert placar["menor_perda"] == [1, 2]  # cesta 1000 → 1000 nas duas: empate, entram as duas
+
+
+# ---------------------------------------------------------------- gold_turma fora do contrato (T-59)
+
+
+def _aviso_fora(at) -> str:
+    (aviso,) = [w.value for w in at.warning if AVISO_FORA in w.value]
+    return _sem_escape(aviso)
+
+
+def test_placar_ignora_colecoes_fora_do_contrato_com_aviso(painel):
+    at, _, _ = painel(invalidas=INVALIDAS)  # o fixture já confere que não há exceção
+    linhas = _aviso_fora(at).splitlines()[1:]
+    assert linhas == [
+        "- OUTC (group_id 33333): mais de uma linha por data × carteira (2 pares repetidos)",
+        "- group_id 44444: coluna ausente: retorno_acumulado",
+        "- group_id 55555: tipo errado: valor_brl VARCHAR",
+        "- group_id 66666: carteira fora do contrato: PPP",
+        "- group_id 77777: mais de uma linha por data × carteira (2 pares repetidos); carteira fora do contrato: PPP",
+    ]
+    # o placar das três coleções no contrato não muda (T-47)
+    placar = _placar(at)
+    assert placar["Selado acima da cdi"] == "2 de 3"
+    assert placar["Cesta_raras acima da dolar"] == "1 de 3"
+    assert placar["Menor perda máxima (cesta_raras)"] == "OUTB"
+    (tabela,) = _tabela(at, "Selado acima da cdi")
+    assert sorted(tabela["Coleção"]) == ["DRI", "OUTA", "OUTB"]
+    avisos = [w.value for w in at.warning]
+    assert not any(AVISO_SO_DRI in a for a in avisos)
+    # OUTC tem gold_turma (fora do contrato): não entra em "sem gold_turma"
+    assert not any("sem gold_turma" in a for a in avisos)
+
+
+def test_placar_so_dri_e_colecao_repetida(painel):
+    at, _, _ = painel(com_outras=False, invalidas=(OUTC,))
+    assert _aviso_fora(at).splitlines()[1:] == [
+        "- OUTC (group_id 33333): mais de uma linha por data × carteira (2 pares repetidos)"
+    ]
+    assert any(AVISO_SO_DRI in w.value for w in at.warning)
+    assert _placar(at)["Selado acima da cdi"] == "0 de 1"
+    (tabela,) = _tabela(at, "Selado acima da cdi")
+    assert list(tabela["Coleção"]) == ["DRI"]
+
+
+def test_placar_seletor_com_colecao_fora_do_contrato(painel):
+    at, _, _ = painel(invalidas=INVALIDAS)
+    at.selectbox(key="carteira_perda").set_value("selado")
+    at.run()
+    assert not at.exception, at.exception
+    assert _placar(at)["Menor perda máxima (selado)"] == "DRI"
+
+
+def test_motivos_esquema():
+    app = _carregar_modulo()
+    assert app.motivos_esquema(dict(app.TIPOS_GOLD_TURMA)) == []
+    tipos = {**app.TIPOS_GOLD_TURMA, "data": "TIMESTAMP", "valor_brl": "VARCHAR"}
+    del tipos["taxa_venda"], tipos["carteira"]
+    assert app.motivos_esquema(tipos) == [
+        "coluna ausente: carteira, taxa_venda",
+        "tipo errado: data TIMESTAMP, valor_brl VARCHAR",
+    ]
+
+
+def test_placar_funcao_pura_ignora_colecao_fora_do_contrato():
+    app = _carregar_modulo()
+    linhas = []
+    for gid in (1, 2, 3):
+        for c in app.CARTEIRAS:
+            linhas.append({"data": DIAS[0], "group_id": gid, "carteira": c, "valor_brl": 1000.0,
+                           "retorno_acumulado": 0.0, "taxa_venda": 0.0})
+            linhas.append({"data": DIAS[1], "group_id": gid, "carteira": c,
+                           "valor_brl": 1100.0 if c == "selado" else 1000.0,
+                           "retorno_acumulado": 0.1 if c == "selado" else 0.0, "taxa_venda": 0.0})
+    linhas.append({**linhas[-1]})  # group_id 3: (02/11, cdi) duas vezes
+    linhas.append({**linhas[0], "group_id": 2, "carteira": None})  # group_id 2: carteira nula
+    placar = app.placar_turma(pd.DataFrame(linhas))
+    assert placar["fora"] == {
+        2: ["carteira fora do contrato: nulo"],
+        3: ["mais de uma linha por data × carteira (1 par repetido)"],
+    }
+    assert placar["selado_cdi"] == (1, 1)
+    assert list(placar["resumo"]["group_id"]) == [1]
+
+
+def test_placar_so_com_colecoes_fora_do_contrato(monkeypatch):
+    """Sem nenhuma coleção no contrato, a seção avisa e para antes do placar, sem quebrar."""
+    app = _carregar_modulo()
+    chamadas = []
+
+    class _Gravador:
+        def __getattr__(self, nome):
+            return lambda corpo, *a, **k: chamadas.append((nome, _sem_escape(app.escapar_cifrao(corpo))))
+
+    monkeypatch.setattr(app, "texto", _Gravador())
+    dup = pd.DataFrame([{"data": DIAS[0], "group_id": 9, "carteira": c, "valor_brl": 1000.0,
+                         "retorno_acumulado": 0.0, "taxa_venda": 0.0} for c in app.CARTEIRAS * 2])
+    app.secao_placar(dup, None, pd.DataFrame(columns=["group_id"]), pd.DataFrame(columns=["group_id", "sigla", "nome"]),
+                     {"pasta_x": ["coluna ausente: data"]})
+    avisos = [c for n, c in chamadas if n == "warning"]
+    assert avisos[0].splitlines()[1:] == [
+        "- group_id 9: mais de uma linha por data × carteira (5 pares repetidos)",
+        "- pasta `pasta_x`: coluna ausente: data",
+    ]
+    assert avisos[1] == "Nenhuma coleção da gold_turma está no contrato: o placar fica vazio."
+    assert len(avisos) == 2
+
+
+def test_leitura_separa_arquivos_fora_do_esquema(tmp_path):
+    """`carregar_gold_turma` confere colunas e tipos por arquivo, antes da união (T-59)."""
+    app = _carregar_modulo()
+    con = duckdb.connect()
+    dias_b, series_b = OUTRAS[OUTB]
+    _gravar_turma(con, tmp_path, OUTA, *OUTRAS[OUTA])
+    _gravar_turma(con, tmp_path, SEM_RETORNO, dias_b, series_b, sem="retorno_acumulado")
+    _gravar_turma(con, tmp_path, VALOR_TEXTO, dias_b, series_b, tipo_valor="VARCHAR")
+    con.close()
+    gt, fora = app.carregar_gold_turma.__wrapped__(str(tmp_path))
+    assert sorted(gt["group_id"].unique()) == [OUTA]
+    assert list(gt.columns) == list(app.COLUNAS_GOLD_TURMA)
+    assert fora == {SEM_RETORNO: ["coluna ausente: retorno_acumulado"], VALOR_TEXTO: ["tipo errado: valor_brl VARCHAR"]}
+    vazio, nada = app.carregar_gold_turma.__wrapped__(str(tmp_path / "nao_existe"))
+    assert vazio.empty and nada == {}
 
 
 # ---------------------------------------------------------------- só leitura
