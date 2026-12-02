@@ -73,6 +73,7 @@ Histórico dos prompts usados com agentes de IA em cada etapa do projeto e do re
 | 2026-11-16 | T-54 | texto completo em [Prompt da T-54 – Matriz de rastreabilidade (2026-11-16)](#prompt-da-t-54--matriz-de-rastreabilidade-2026-11-16) | matriz com 41 linhas (40 atendidos, 1 parcial: RNF-13); revisão do autor: amostra de três linhas "atendido" com semente 54 (RF-09, RNF-01, RNF-08; 8 testes, 8 passed); colunas Decisão e Razão mantidas, com desvio registrado em relação ao formato literal do prompt 11.2; nome do teste corrigido em `docs/atam.md`; nota sobre `scripts/hipoteses_bruto.py`, `tests/unidade/test_hipoteses_bruto.py` e os `__init__.py`; T-54 marcada como [x]; evidência em `docs/evidencias/T-54_rastreabilidade.txt` |
 | 2026-11-17 | T-55 | texto completo em [Prompt da T-55 – Registro de pendências (2026-11-17)](#prompt-da-t-55--registro-de-pendências-2026-11-17) | rascunho mostrado antes de gravar; aprovado com ajustes do autor: evidência `docs/evidencias/T-55_pendencias.txt`; categoria `entrega` criada para P-02 e P-04, só a P-01 como `limitador`; P-03 passou a `funcional` (as ações já rodam forçadas no Node.js 24); "a ASC (24541)" na pergunta 3; regra de tarefa nova antes de qualquer código em "Como ler"; `docs/pendencias_aula08.md` com 15 pendências (1 limitador, 2 entrega, 7 funcional, 3 documentação, 2 cosmético) e 4 perguntas para a mentoria; verificação `test -s` com código 0 e conferência das colunas de cada linha sem falta |
 | 2026-11-17 | T-56 | texto completo em [Prompt da T-56 – Autoauditoria final (2026-11-17)](#prompt-da-t-56--autoauditoria-final-2026-11-17) | relatório aprovado pelo autor sem alterações; 13 itens cumpridos e 1 parcial (item 9, dois commits fora da convenção), nenhum limitador encontrado; duas lacunas novas viraram P-16 (L-08) e P-17 (L-11) em `docs/pendencias_aula08.md`, as duas `aceita`; verificação com código de saída 0 e nenhum outro arquivo no `git diff`; evidência em `docs/evidencias/T-56_auditoria.txt` |
+| 2026-12-02 | T-59 (etapa 1, especificação) | texto completo em [Prompt da T-59 – Placar com coleção fora do contrato (2026-12-02)](#prompt-da-t-59--placar-com-coleção-fora-do-contrato-2026-12-02) | aguardando revisão do autor: T-59 em `specs/tasks.md` (Bloco E, cobertura do RF-28), regra e critério novos no RF-28 de `specs/spec.md`, comando de diagnóstico para o autor rodar; sem código |
 
 ## Prompt da etapa 0 – Esqueleto
 
@@ -1329,3 +1330,57 @@ Revisão do autor: relatório aprovado sem alterações. Segundo passo pedido pe
 5. T-56 marcada como [x] em `specs/tasks.md` e este registro.
 
 `docs/auditoria_final.md` não foi alterado no segundo passo. Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.
+
+## Prompt da T-59 – Placar com coleção fora do contrato (2026-12-02)
+
+```text
+O painel quebrou com dados reais na aba Placar da turma:
+ValueError: The truth value of a Series is ambiguous (dashboard/app.py, placar_turma, linha 1036, em _nulo(valor), chamado por secao_placar na linha 1096).
+Hipótese: alguma coleção na gold_turma/carteira/ tem mais de uma linha para o mesmo (group_id, data, carteira), fora do contrato do RF-26, e o placar supõe uma linha só.
+
+Faça em duas etapas e pare entre elas:
+
+Etapa 1 (especificação, sem código):
+- Acrescente em specs/tasks.md a tarefa T-59: o placar da turma (RF-28) ignora, com aviso que lista o group_id e o motivo, toda coleção da gold_turma fora do contrato (mais de uma linha por data × carteira, coluna ausente ou tipo errado), sem quebrar a tela; as demais coleções continuam no placar. Inclua critério de aceite com Dado/Quando/Então e o comando de verificação (teste em tests/unidade/test_painel_carteiras.py).
+- Se o RF-28 em specs/spec.md não disser isso, acrescente uma linha ao RF-28 com essa regra.
+- Escreva também um comando de diagnóstico para EU rodar (você não acessa o data lake nem lê o .env), que leia gold_turma/carteira/*/carteira.parquet com o mesmo código de leitura do painel e imprima, por group_id, o total de linhas e quantos (data, carteira) aparecem mais de uma vez. O comando não pode imprimir credenciais.
+- Registre em docs/prompts.md, proponha a mensagem de commit docs(T-59): ... [RF-28] e pare. Não faça commit.
+
+Etapa 2 (código): só depois que eu disser "pode implementar".
+```
+
+Resultado da etapa 1:
+- `specs/tasks.md`: T-59 no Bloco E, depois da T-51, com Dado/Quando/Então, verificação `pytest tests/unidade/test_painel_carteiras.py && make test`, dependência da T-47 e status `[ ]`; RF-28 na cobertura passa a T-29, T-47, T-59.
+- `specs/spec.md`: o RF-28 não tratava coleção fora do contrato; ganhou a regra (fora do placar com aviso de group_id e motivo, sem interromper a tela) e um critério "E" com a coleção duplicada.
+- Observação de projeto: a leitura atual (`_sql_gold_turma`, com `union_by_name = true` e lista fixa de colunas) não deixa o placar ver coluna ausente nem tipo errado: a coluna ausente num arquivo vira nulo, tipos divergentes são convertidos para um tipo comum, e uma coluna ausente em todos os arquivos derruba a leitura inteira. Por isso a T-59 põe a checagem de coluna e de tipo por arquivo em `carregar_gold_turma` e a de duplicidade por group_id em `placar_turma`.
+- Comando de diagnóstico, para o autor rodar na raiz do repositório (o `.env` é carregado só no ambiente do processo, como no `Makefile`; nada imprime endpoint com credencial, chave ou segredo; só lê, sem gravar nem apagar). Ele mostra o esquema de cada arquivo (sem o caminho completo, só a pasta `group_id=...`) e, com o próprio `carregar_gold_turma("s3")` do painel, as linhas e os pares (data, carteira) repetidos por group_id. A parte de contagem foi conferida pelo agente com uma pasta local de teste (group_id 2 com uma linha duplicada: `repetidos=1, máx. por par=2`), sem S3:
+
+```bash
+set -a && . ./.env && set +a && .venv/bin/python - <<'EOF'
+import importlib.util, logging
+import pandas as pd
+logging.disable(logging.WARNING)
+spec = importlib.util.spec_from_file_location("painel_app", "dashboard/app.py")
+app = importlib.util.module_from_spec(spec); spec.loader.exec_module(app)
+from tcg.config import ler_config_minio
+from tcg.lake.duckdb import caminho_s3, conectar
+config = ler_config_minio()
+padrao = caminho_s3(config.bucket, f"{app.PREFIXO_GOLD_TURMA}/*/carteira.parquet")
+con = conectar(config)
+print("== esquema por arquivo ==")
+for (arq,) in con.sql(f"SELECT file FROM glob({app._literal(padrao)}) ORDER BY file").fetchall():
+    tipos = {r[0]: r[1] for r in con.sql(f"DESCRIBE SELECT * FROM read_parquet({app._literal(arq)}, hive_partitioning = false)").fetchall()}
+    faltam = [c for c in app.COLUNAS_GOLD_TURMA if c not in tipos]
+    print(arq.rsplit("/", 2)[-2], {c: tipos.get(c) for c in app.COLUNAS_GOLD_TURMA}, "faltam:", faltam or "-")
+con.close()
+print("== leitura do painel (carregar_gold_turma) ==")
+gt = app.carregar_gold_turma("s3")
+gt["data"] = pd.to_datetime(gt["data"])
+for gid, g in gt.groupby("group_id", dropna=False):
+    rep = g.groupby(["data", "carteira"]).size()
+    print(f"group_id={gid}: linhas={len(g)}, (data, carteira) repetidos={int((rep > 1).sum())}, "
+          f"máx. por par={int(rep.max()) if len(rep) else 0}, carteiras={sorted(g['carteira'].dropna().unique())}")
+EOF
+```
+
+Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.
