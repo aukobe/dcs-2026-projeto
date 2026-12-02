@@ -183,12 +183,13 @@ Variação % em reais entre o primeiro e o último dia, por item, decomposta em 
   - Então as duas séries valem 100 no primeiro dia, e uma carta de raridade Rare não entra na soma
 
 ### RF-17: P3, valor da coleção em índice base 100
-Valor da coleção no dia em reais (soma do `market_price_brl` de um exemplar de cada item de carta, sem Code Card), em índice base 100 por coleção, com a PTAX em índice base 100 no mesmo gráfico e a DRI destacada. A data base é o primeiro dia comum a todas as coleções exibidas. A cesta de cada coleção é fixa, como na P2: só entram os itens de carta, sem Code Card, com preço em todos os dias do período comparado (da data base ao último dia da coleção); um item sem preço em algum dia sai da cesta inteira, nada é preenchido, e a quantidade de itens de cada cesta acompanha o resultado.
+Valor da coleção no dia em reais (soma do `market_price_brl` de um exemplar de cada item de carta, sem Code Card), em índice base 100 por coleção, com a PTAX em índice base 100 no mesmo gráfico e a DRI destacada. A P3 sempre inclui a DRI. Coleção com menos de 2 dias com preço dentro do período da DRI (do primeiro ao último dia com preço da DRI) fica fora da P3, com um aviso que lista a sigla (ou o group_id), o período que ela tem e o motivo. A data base é o primeiro dia comum entre a DRI e as coleções exibidas; se houver um único dia comum, o painel avisa. A cesta de cada coleção é fixa, como na P2: só entram os itens de carta, sem Code Card, com preço em todos os dias do período comparado (da data base ao último dia da coleção); um item sem preço em algum dia sai da cesta inteira, nada é preenchido, e a quantidade de itens de cada cesta acompanha o resultado.
 - Origem: OBJ-04, DRV-02
 - Critério de aceite:
   - Dado a gold com a DRI a partir de 01/11 e outra coleção a partir de 03/11
   - Quando a P3 for calculada
   - Então há uma série por coleção mais a série da PTAX, todas com 100 em 03/11, e a série da DRI tem destaque visual
+  - E, dado a DRI de 03/11 a 01/12, uma coleção de 14/11 a 01/12 e outra só em 02/12, a segunda fica fora da P3 com aviso de sigla, período e motivo, a data base é 14/11 e a DRI continua no gráfico
 
 ### RF-18: P4, concentração do valor
 No último dia, participação de cada raridade no valor total e número de itens que somam 80% do valor; barras empilhadas a 100% por coleção, sem Code Card.

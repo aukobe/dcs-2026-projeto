@@ -74,6 +74,7 @@ Histórico dos prompts usados com agentes de IA em cada etapa do projeto e do re
 | 2026-11-17 | T-55 | texto completo em [Prompt da T-55 – Registro de pendências (2026-11-17)](#prompt-da-t-55--registro-de-pendências-2026-11-17) | rascunho mostrado antes de gravar; aprovado com ajustes do autor: evidência `docs/evidencias/T-55_pendencias.txt`; categoria `entrega` criada para P-02 e P-04, só a P-01 como `limitador`; P-03 passou a `funcional` (as ações já rodam forçadas no Node.js 24); "a ASC (24541)" na pergunta 3; regra de tarefa nova antes de qualquer código em "Como ler"; `docs/pendencias_aula08.md` com 15 pendências (1 limitador, 2 entrega, 7 funcional, 3 documentação, 2 cosmético) e 4 perguntas para a mentoria; verificação `test -s` com código 0 e conferência das colunas de cada linha sem falta |
 | 2026-11-17 | T-56 | texto completo em [Prompt da T-56 – Autoauditoria final (2026-11-17)](#prompt-da-t-56--autoauditoria-final-2026-11-17) | relatório aprovado pelo autor sem alterações; 13 itens cumpridos e 1 parcial (item 9, dois commits fora da convenção), nenhum limitador encontrado; duas lacunas novas viraram P-16 (L-08) e P-17 (L-11) em `docs/pendencias_aula08.md`, as duas `aceita`; verificação com código de saída 0 e nenhum outro arquivo no `git diff`; evidência em `docs/evidencias/T-56_auditoria.txt` |
 | 2026-12-02 | T-59 (etapa 1, especificação) | texto completo em [Prompt da T-59 – Placar com coleção fora do contrato (2026-12-02)](#prompt-da-t-59--placar-com-coleção-fora-do-contrato-2026-12-02) | diagnóstico rodado pelo autor: 7 coleções, esquema e tipos corretos em todas, pares (data, carteira) repetidos em 23237, 24325 e 24688 e carteira "PPP" em 23237; ajuste pedido e feito: carteira fora dos cinco nomes do contrato também deixa a coleção fora do placar, com motivo no aviso, na T-59 e no RF-28; implementação (etapa 2, depois de "pode implementar"): `dashboard/app.py` e `tests/unidade/test_painel_carteiras.py`, 7 testes novos; verificação `pytest tests/unidade/test_painel_carteiras.py` (30 passed) e `make test` (470 passed); T-59 marcada como [x]; aguardando revisão do autor |
+| 2026-12-02 | T-60 (etapa 1, especificação) | texto completo em [Prompt da T-60 – P3 sempre com a DRI (2026-12-02)](#prompt-da-t-60--p3-sempre-com-a-dri-2026-12-02) | aguardando revisão do autor: T-60 em `specs/tasks.md` (Bloco E, cobertura do RF-17), regra e critério novos no RF-17 de `specs/spec.md`; sem código |
 
 ## Prompt da etapa 0 – Esqueleto
 
@@ -1444,5 +1445,28 @@ Antes do commit:
 Resultado:
 - `docs/evidencias/T-59_placar_contrato.txt`: saída de `.venv/bin/python -m pytest tests/unidade/test_painel_carteiras.py -v` (30 passed, código 0) e de `make test` (470 passed, código 0), executados de novo nesta etapa. Conferido sem nenhum valor de credencial: só aparecem nomes de testes com `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` e `secrets`.
 - `docs/rastreabilidade.md`, só a linha do RF-28: na Evidência, os sete testes novos, com nomes conferidos por `--collect-only -q`, e `docs/evidencias/T-59_placar_contrato.txt`; na Razão, a regra de excluir com aviso a coleção fora do contrato. O commit da T-59 não entrou na linha porque ainda não existe. O cabeçalho da matriz (T-54, 463 testes coletados) ficou como estava.
+
+Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.
+
+## Prompt da T-60 – P3 sempre com a DRI (2026-12-02)
+
+```text
+A P3 está errada com dados reais: chegaram as coleções MEW, PRE e JTG, e a base 100 virou 02/12 (primeiro dia comum a todas as coleções), depois do último dia da DRI (01/12). Resultado: a DRI e a ASC somem do gráfico, que mostra um único ponto, embora o texto diga "DRI destacada". É o ponto de sensibilidade S-05 do docs/atam.md.
+
+Faça em duas etapas e pare entre elas:
+
+Etapa 1 (especificação, sem código):
+- Acrescente em specs/tasks.md a tarefa T-60: a P3 sempre inclui a DRI; uma coleção com menos de 2 dias em comum com o período da DRI fica fora da P3, com um aviso que lista a sigla (ou o group_id), o período que ela tem e o motivo; a base 100 é o primeiro dia comum entre a DRI e as coleções que ficaram; se houver só um dia comum, o painel avisa (pendência P-09). Inclua critério de aceite com Dado/Quando/Então (por exemplo: DRI de 03/11 a 01/12, uma coleção de 14/11 a 01/12 e outra só em 02/12; a segunda fica fora com aviso e a base é 14/11) e o comando de verificação (teste em tests/unidade/test_painel_perguntas.py e o da função em tests/unidade/ correspondente a perguntas.py).
+- Acrescente essa regra ao RF-17 em specs/spec.md, se ele não a tiver.
+- Registre em docs/prompts.md, proponha a mensagem de commit docs(T-60): ... [RF-17] e pare. Não faça commit.
+
+Etapa 2 (código): só depois que eu disser "pode implementar". Ao implementar, atualize também a linha do RF-17 em docs/rastreabilidade.md e marque a P-09 como resolvida em docs/pendencias_aula08.md.
+```
+
+Resultado da etapa 1:
+- `specs/tasks.md`: T-60 no Bloco E, depois da T-59, dependendo da T-37 e da T-46, status `[ ]`; RF-17 na cobertura passa a T-29, T-37, T-46, T-60. Verificação: `pytest tests/unidade/test_p3_p4.py tests/unidade/test_painel_perguntas.py && make test` (`test_p3_p4.py` é o teste de `p3_indice`, em `src/tcg/gold/perguntas.py`).
+- Definição usada: dias em comum de uma coleção são os dias com preço dela dentro do período da DRI (do primeiro ao último dia com preço da DRI). A seleção e os motivos ficam em `perguntas.py`; o painel só mostra os avisos.
+- Critério: o exemplo do autor (A de 14/11 a 01/12 fica, B só em 02/12 sai, base 14/11); um caso para o aviso de dia comum único (C de 29/11 a 30/11 e D de 30/11 a 01/12: cada uma com 2 dias em comum com a DRI, mas só 30/11 comum a todas); e o caso só DRI e B, com o aviso de falta de outras coleções (RF-22).
+- `specs/spec.md`: o RF-17 não tinha a regra (dizia só "primeiro dia comum a todas as coleções exibidas"); ganhou a regra e um critério "E" com o exemplo do autor.
 
 Não houve acesso do agente ao `.env`, ao data lake, ao MinIO local ou à rede, nem commit.
